@@ -31,7 +31,7 @@ from lose_it.core._http import LoseItAuthError, LoseItError
 from lose_it.core._ids import hex_to_pk, pk_to_hex
 from lose_it.core.daily import get_daydate_key
 
-from . import gwtbuild
+from . import gwtbuild, gwtschema
 from .auth import Session, resolve_session
 from .config import Settings
 from .gwtbuild import GwtBuild
@@ -284,6 +284,9 @@ class LoseItService:
 
     def _build_client(self, session: Session, build: GwtBuild | None = None) -> LoseIt:
         build = build or self._resolve_build()
+        # A new build can also change the shape of data types; teach the
+        # decoder any it does not know yet. Once per build per process.
+        gwtschema.ensure_current(self._settings.base_url, build.strong_name)
         config = Config.model_construct(
             user_id=session.user_id,
             user_name=session.user_name,

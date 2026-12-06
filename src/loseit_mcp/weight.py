@@ -176,8 +176,10 @@ def _collect_window(
     if partial:
         if window_start >= window_end:
             raise WeightHistoryError(
-                "A single day's Lose It! response was too large to decode "
-                f"({_num_to_date(origin, origin_num, window_start).isoformat()})."
+                "A single day's Lose It! response could not be fully decoded "
+                f"({_num_to_date(origin, origin_num, window_start).isoformat()}). "
+                "Either it is too large, or it contains a data type this server "
+                "does not recognize."
             )
         if depth >= MAX_BISECT_DEPTH:
             raise WeightHistoryError(

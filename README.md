@@ -121,6 +121,11 @@ into the URL itself, which is why there is no database and no account system.
   re-discovered as soon as Lose It rejects a call as coming from an outdated
   build; the call is then retried once. `loseit-mcp gwt-build` shows what the
   live site is serving, and `server_status` reports what the server is using.
+- A new build can also change the shape of data types, which the SDK decodes
+  from a bundled table keyed by each type's signature. On first use of each
+  build the server extracts the type table from the build's compiled
+  JavaScript and adds any types the bundled table lacks, so a changed class
+  doesn't break decoding.
 - When Lose It changes their private API more deeply, tools return an explanation of what
   broke and what the operator needs to refresh, rather than a decoder
   traceback — see `errors.py`.

@@ -72,9 +72,10 @@ def offline_gwt_build(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     process-wide cache is cleared around every test. Tests of discovery itself
     restore what they need.
     """
-    from loseit_mcp import gwtbuild
+    from loseit_mcp import gwtbuild, gwtschema
 
     gwtbuild.reset_cache()
+    monkeypatch.setattr(gwtschema, "ensure_current", lambda base_url, strong_name: None)
     monkeypatch.setattr(
         gwtbuild,
         "discover",

@@ -581,7 +581,10 @@ bootstrap script (`web.nocache.js`, then the permutation's `.cache.js`, then the
 `.gwt.rpc` policy file) and caches them per process. When Lose It rejects a call
 as coming from an outdated build, the server looks them up again, rebuilds the
 client and retries the call once. If discovery fails, it falls back to the last
-good values, then to built-in defaults. The server needs outbound HTTPS to
+good values, then to built-in defaults. For each new build it also reads the
+data-type table from the build's compiled JavaScript (about 7 MB, once per
+build per process), so changed classes still decode. The server needs outbound
+HTTPS to
 `d3hsih69yn4d89.cloudfront.net` for this. `server_status` reports the
 identifiers in use under `gwt_build`, and `loseit-mcp gwt-build` prints what the
 live site serves.
