@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Self, TypeVar
 
 import httpx
@@ -30,6 +30,7 @@ from lose_it.core._dates import day_number_for
 from lose_it.core._http import LoseItAuthError, LoseItError
 from lose_it.core._ids import hex_to_pk, pk_to_hex
 from lose_it.core.daily import get_daydate_key
+from lose_it.trash import TrashReceipt
 
 from . import gwtbuild, gwtschema
 from .auth import Session, resolve_session
@@ -923,8 +924,9 @@ class LoseItService:
         """Delete a diary entry by its ID, on the given day.
 
         The entry is looked up in that day's diary first so we delete exactly
-        what the caller saw. A recoverable trash record is written before the
-        wire delete (an upstream SDK invariant).
+        what the caller saw. A recoverable copy is kept before the wire delete
+        (an upstream SDK invariant): a local trash file for a single-account
+        server, or the response itself when hosting several accounts.
         """
         day = self._day(when)
         entries = self._call("diary", day)
@@ -935,8 +937,29 @@ class LoseItService:
                 f"No entry {entry_id!r} in the diary for {day.isoformat()}. "
                 f"Entries that day: {available}"
             )
-        result = self._call("delete_entry", match)
+        if self._settings.persist_session:
+            result = self._call("delete_entry", match)
+        else:
+            result = self._call("delete_entry", match, trash_sink=_ResponseTrashSink())
         return _to_dict(result)
+
+
+class _ResponseTrashSink:
+    """Keeps a deleted entry's recoverable copy in the tool response.
+
+    The SDK's default sink appends to ``~/.config/loseit/trash.jsonl``. A
+    multi-tenant server must not do that: the file would mix every tenant's
+    deleted food entries, and the hosted container's filesystem is read-only,
+    so the write fails and the delete never happens. The response already
+    carries the full entry, which puts the copy in the caller's conversation.
+    """
+
+    def stash(self, entry: Any) -> TrashReceipt:
+        return TrashReceipt(
+            where="response",
+            payload=entry.to_dict(),
+            stashed_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
 
 
 # ── Serialization helpers ───────────────────────────────────────────────

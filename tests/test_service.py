@@ -196,3 +196,57 @@ class TestSerialization:
         entry = _entry_to_dict({"food_name": "X", "nutrients_by_label": {}})
         assert entry["calories"] is None
         assert entry["food_name"] == "X"
+
+
+class TestHostedDeleteKeepsNoLocalTrash:
+    """A multi-tenant delete must not need the (read-only) local filesystem."""
+
+    def _service(
+        self, settings: Any, session: Any, monkeypatch: Any, persist: bool
+    ) -> tuple[Any, list[dict[str, Any]]]:
+        import loseit_mcp.service as service_module
+
+        svc = service_module.LoseItService(settings.with_overrides(persist_session=persist))
+        svc._session = session
+        calls: list[dict[str, Any]] = []
+
+        class Entry:
+            def to_dict(self) -> dict[str, Any]:
+                return {"name": "Test entry", "calories": 100}
+
+        entry = Entry()
+
+        class Client:
+            def diary(self, day: date) -> list[Any]:
+                return [entry]
+
+            def delete_entry(self, target: Any, **kwargs: Any) -> dict[str, Any]:
+                calls.append(kwargs)
+                sink = kwargs.get("trash_sink")
+                receipt = sink.stash(target) if sink is not None else None
+                return {"entry": target.to_dict(), "receipt": receipt}
+
+            def close(self) -> None:
+                pass
+
+        svc._client = Client()
+        monkeypatch.setattr(service_module, "_entry_id", lambda e: "abc")
+        return svc, calls
+
+    def test_hosted_delete_returns_the_copy_instead_of_writing_a_file(
+        self, settings: Any, session: Any, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        svc, calls = self._service(settings, session, monkeypatch, persist=False)
+        result = svc.delete_entry("abc", "2026-12-06")
+        assert calls[0]["trash_sink"] is not None
+        assert result["receipt"]["where"] == "response"
+        assert result["receipt"]["payload"]["name"] == "Test entry"
+        assert not (tmp_path / ".config").exists()
+
+    def test_single_account_delete_keeps_the_sdk_default(
+        self, settings: Any, session: Any, monkeypatch: Any
+    ) -> None:
+        svc, calls = self._service(settings, session, monkeypatch, persist=True)
+        svc.delete_entry("abc", "2026-12-06")
+        assert "trash_sink" not in calls[0]
