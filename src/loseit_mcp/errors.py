@@ -27,9 +27,13 @@ _UPSTREAM_CHANGED = (
     "deployed a new version of their web app, which changes the protocol this "
     "server speaks.\n\n"
     "Nothing is wrong with your account or your food log. Tell the user this is "
-    "a server-side compatibility problem that needs the operator to refresh the "
-    "GWT build identifiers (LOSEIT_STRONG_NAME / LOSEIT_POLICY_HASH), and that "
-    "retrying now will not help.\n\n"
+    "a server-side compatibility problem for the operator, and that retrying "
+    "now will not help.\n\n"
+    "Operator: the server finds the GWT build identifiers itself and refreshes "
+    "them when Lose It rejects them, so this usually means the protocol changed "
+    "more deeply (the SDK needs updating). If LOSEIT_STRONG_NAME / "
+    "LOSEIT_POLICY_HASH are set, they pin stale values: unset them. "
+    "`loseit-mcp gwt-build` shows what the live site is serving.\n\n"
     "Technical detail: {detail}"
 )
 

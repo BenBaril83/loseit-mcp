@@ -444,6 +444,7 @@ def build_server(
             with acquire(ctx) as svc:
                 identity = svc.whoami()
                 status["authenticated"] = True
+                status["gwt_build"] = svc.gwt_build()
                 status["account"] = {
                     "user_name": identity.get("user_name"),
                     "email": identity.get("email"),

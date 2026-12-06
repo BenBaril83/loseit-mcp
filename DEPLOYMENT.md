@@ -555,8 +555,8 @@ With a credential URL (no headers needed):
 | `LOSEIT_PUBLIC_URL` | derived from `WEBSITE_HOSTNAME` | Where to send users whose URL expired; only affects that error message |
 | `PORT` | `8000` | Listen port |
 | `LOSEIT_HOURS_FROM_GMT` | auto-detected | Default account UTC offset |
-| `LOSEIT_STRONG_NAME` | current build | GWT permutation, if Lose It redeploys |
-| `LOSEIT_POLICY_HASH` | current build | GWT policy hash, if Lose It redeploys |
+| `LOSEIT_STRONG_NAME` | discovered | Pins the GWT permutation; leave unset |
+| `LOSEIT_POLICY_HASH` | discovered | Pins the GWT policy hash; leave unset |
 
 ## Per-user timezones
 
@@ -573,7 +573,21 @@ The header wins over the sealed value, which wins over the environment default.
 
 ## When Lose It changes their API
 
-The upstream protocol is reverse-engineered and can change without notice. When
-it does, tools return an explanation naming the likely cause and the settings an
-operator needs to refresh (`LOSEIT_STRONG_NAME`, `LOSEIT_POLICY_HASH`), rather
+The upstream protocol is reverse-engineered and can change without notice.
+
+The common case, a routine web deploy, needs no action. Each deploy changes the
+GWT strong name and policy hash. The server discovers both from Lose It's public
+bootstrap script (`web.nocache.js`, then the permutation's `.cache.js`, then the
+`.gwt.rpc` policy file) and caches them per process. When Lose It rejects a call
+as coming from an outdated build, the server looks them up again, rebuilds the
+client and retries the call once. If discovery fails, it falls back to the last
+good values, then to built-in defaults. The server needs outbound HTTPS to
+`d3hsih69yn4d89.cloudfront.net` for this. `server_status` reports the
+identifiers in use under `gwt_build`, and `loseit-mcp gwt-build` prints what the
+live site serves.
+
+Do not set `LOSEIT_STRONG_NAME` / `LOSEIT_POLICY_HASH` unless discovery itself
+breaks: set values are pinned and never refreshed.
+
+For deeper changes, tools return an explanation naming the likely cause rather
 than a decoder traceback — see `src/loseit_mcp/errors.py`.

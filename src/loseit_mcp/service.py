@@ -31,8 +31,10 @@ from lose_it.core._http import LoseItAuthError, LoseItError
 from lose_it.core._ids import hex_to_pk, pk_to_hex
 from lose_it.core.daily import get_daydate_key
 
+from . import gwtbuild
 from .auth import Session, resolve_session
 from .config import Settings
+from .gwtbuild import GwtBuild
 from .observability import current_request_id
 from .weight import get_weight_history as _get_weight_history
 from .weight import save_weight
@@ -115,10 +117,8 @@ def _is_auth_failure(exc: Exception) -> bool:
 # rather than anything about the request.
 #
 # Deliberately *not* including IncompatibleRemoteServiceException: that means
-# Lose It shipped a new GWT build, which is permanent until an operator
-# refreshes the strong name. `errors.translate` says as much in the message it
-# produces, so retrying it burns the budget during a total outage to arrive at
-# an answer that already said retrying won't help.
+# Lose It shipped a new GWT build. A plain retry would only repeat the stale
+# identifiers, so it is handled separately: see `_is_build_mismatch`.
 _TRANSIENT_MARKERS = (
     "java.lang.RuntimeException",
     "java.lang.NullPointerException",
@@ -130,6 +130,23 @@ _TRANSIENT_MARKERS = (
 # read — a plausible route to tripping Lose It's own account protection.
 _READ_ATTEMPTS = 4
 _TRANSIENT_BACKOFF = 0.3
+
+
+# What Lose It answers when the strong name or policy hash belongs to a build it
+# no longer serves. GWT checks these while decoding the request, before the
+# method runs, so retrying even a write after one cannot apply it twice.
+_BUILD_MISMATCH_MARKERS = (
+    "IncompatibleRemoteServiceException",
+    "This application is out of date",
+)
+
+
+def _is_build_mismatch(exc: Exception) -> bool:
+    """True if ``exc`` says our GWT build identifiers are stale."""
+    if not isinstance(exc, LoseItError):
+        return False
+    message = str(exc)
+    return any(marker in message for marker in _BUILD_MISMATCH_MARKERS)
 
 
 def _is_transient_upstream(exc: Exception) -> bool:
@@ -219,6 +236,8 @@ class LoseItService:
         # Bumped on every successful re-login, so concurrent callers that fail
         # against the same dead session don't each mint a replacement.
         self._generation = 0
+        # The build identifiers the current client was built with.
+        self._build: GwtBuild | None = None
         # Optional hook so a caller-managed cache can be refreshed when we mint
         # a new session behind its back. Set by the multi-tenant resolver.
         self.on_reauthenticated: Callable[[Session], None] | None = None
@@ -239,17 +258,75 @@ class LoseItService:
                 self._client = self._build_client(self.session)
             return self._client
 
-    def _build_client(self, session: Session) -> LoseIt:
+    @property
+    def _build_pinned(self) -> bool:
+        return bool(self._settings.strong_name and self._settings.policy_hash)
+
+    def _resolve_build(self, discovered: GwtBuild | None = None) -> GwtBuild:
+        """The identifiers to use: configured values win over discovered ones."""
+        s = self._settings
+        if self._build_pinned:
+            return GwtBuild(s.strong_name, s.policy_hash, source="configured")  # type: ignore[arg-type]
+        found = discovered or gwtbuild.current(s.base_url)
+        if s.strong_name or s.policy_hash:
+            return GwtBuild(
+                s.strong_name or found.strong_name,
+                s.policy_hash or found.policy_hash,
+                source=f"partly configured, partly {found.source}",
+            )
+        return found
+
+    def gwt_build(self) -> dict[str, str]:
+        """The GWT build identifiers in use, and where they came from."""
+        with self._lock:
+            build = self._build or self._resolve_build()
+        return build.as_dict()
+
+    def _build_client(self, session: Session, build: GwtBuild | None = None) -> LoseIt:
+        build = build or self._resolve_build()
         config = Config.model_construct(
             user_id=session.user_id,
             user_name=session.user_name,
             hours_from_gmt=self._settings.hours_from_gmt,
-            policy_hash=self._settings.policy_hash,
-            strong_name=self._settings.strong_name,
+            policy_hash=build.policy_hash,
+            strong_name=build.strong_name,
             base_url=self._settings.base_url,
             service_url="https://www.loseit.com/web/service",
         )
+        self._build = build
         return LoseIt(config, session.token)
+
+    def _refresh_build(self) -> bool:
+        """Re-discover the web build after Lose It rejected ours.
+
+        Returns True if the identifiers changed and the client was rebuilt, so
+        the failed call is worth repeating. Configured (pinned) values are
+        never overridden.
+        """
+        if self._build_pinned:
+            return False
+        found = gwtbuild.refresh(self._settings.base_url)
+        if found is None:
+            return False
+        with self._lock:
+            build = self._resolve_build(found)
+            if build.same_ids(self._build):
+                return False
+            logger.warning(
+                "Lose It deployed a new web build; switching to strong_name=%s "
+                "policy_hash=%s",
+                build.strong_name,
+                build.policy_hash,
+            )
+            if self._client is not None:
+                # Retire, not close: other threads may be mid-request on it.
+                self._retired.append(self._client)
+                self._client = None
+            self._client = self._build_client(self.session, build)
+            reclaimed = self._reclaim_retired()
+        for client in reclaimed:
+            client.close()
+        return True
 
     def _reauthenticate(self, seen_generation: int | None = None) -> None:
         """Force a fresh login and rebuild the underlying client.
@@ -316,6 +393,10 @@ class LoseItService:
     def _retrying(self, fn: Callable[[], _T]) -> _T:
         """Run ``fn``, retrying once after re-authenticating on auth failure.
 
+        Also retries once if Lose It rejected our GWT build identifiers and a
+        fresh lookup found different ones. That is safe for writes: the server
+        rejects a stale build before the method runs.
+
         Records the session generation before running. If several callers fail
         together — which is exactly what happens when a token expires while a
         search has eight enrichment threads in flight — only the first performs
@@ -323,15 +404,21 @@ class LoseItService:
         the session it produced, instead of queuing eight sequential logins.
         """
         generation = self._generation
-        try:
-            with self._in_flight():
-                return fn()
-        except Exception as exc:
-            if not _is_auth_failure(exc):
-                raise
-            self._reauthenticate(seen_generation=generation)
-            with self._in_flight():
-                return fn()
+        relogged = rebuilt = False
+        while True:
+            try:
+                with self._in_flight():
+                    return fn()
+            except Exception as exc:
+                if not rebuilt and _is_build_mismatch(exc):
+                    rebuilt = True
+                    if self._refresh_build():
+                        continue
+                    raise
+                if relogged or not _is_auth_failure(exc):
+                    raise
+                relogged = True
+                self._reauthenticate(seen_generation=generation)
 
     def _reading(self, fn: Callable[[], _T], *, what: str = "read") -> _T:
         """Run a *read* under one attempt budget covering auth and transient faults.
@@ -347,6 +434,7 @@ class LoseItService:
         generation = self._generation
         last: Exception | None = None
         relogins = 0
+        rebuilt = False
         for attempt in range(1, _READ_ATTEMPTS + 1):
             try:
                 with self._in_flight():
@@ -354,6 +442,13 @@ class LoseItService:
             except Exception as exc:
                 last = exc
                 final = attempt == _READ_ATTEMPTS
+                if _is_build_mismatch(exc):
+                    # Once per read: if fresh identifiers don't satisfy the
+                    # server either, the protocol itself has changed.
+                    if final or rebuilt or not self._refresh_build():
+                        raise
+                    rebuilt = True
+                    continue
                 if _is_auth_failure(exc):
                     # One re-login per read. Three back-to-back password logins
                     # in a few hundred milliseconds is lockout-shaped, and if
