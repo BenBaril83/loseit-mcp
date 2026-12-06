@@ -98,6 +98,10 @@ class TestSaveWeight:
         # rather than reporting a confidently wrong confirmation.
         assert save_weight(Http('//OK[0,170.4,2425.9,1,["a"],0,7]'), 199.2, date(2026, 7, 28)) == 199.2
 
+        # Regression: back-dating 181.4 echoed the account's current 181.22,
+        # which a half-pound tolerance accepted as the saved value.
+        assert save_weight(Http('//OK[0,181.22,"X",1,["a"],0,7]'), 181.4, date(2026, 4, 16)) == 181.4
+
 
 class TestWeightHistory:
     def _install(

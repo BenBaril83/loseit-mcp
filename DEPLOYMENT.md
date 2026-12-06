@@ -506,6 +506,39 @@ build is live and lets you point back at the previous tag to roll back.
 - Teardown is `az group delete --name loseit-mcp-rg --yes`. Key Vault
   soft-delete keeps the vault name reserved for 90 days afterwards.
 
+## Logging weight over plain HTTP
+
+Scales and home-automation hubs usually cannot speak MCP, so the server also
+takes a weigh-in as a plain JSON POST:
+
+```sh
+curl -X POST https://<host>/u/<sealed>/weight \
+  -H 'content-type: application/json' \
+  -d '{"weight": 180.4, "date": "2026-12-06"}'
+```
+
+`date` is optional and defaults to today in the account's timezone. The weight
+is in the account's display unit. The account is resolved as for the tools: a
+credential URL, or the credential headers on `/weight`. Answers are `200` with
+the saved weigh-in, `400` for a bad body, `401` without usable credentials and
+`502` when Lose It refuses. A second weigh-in on the same day replaces the first.
+
+The sealed URL is a credential: keep it in your hub's secrets store.
+
+For Home Assistant, a `rest_command` in `configuration.yaml`:
+
+```yaml
+rest_command:
+  loseit_log_weight:
+    url: !secret loseit_weight_url   # https://<host>/u/<sealed>/weight
+    method: post
+    content_type: application/json
+    payload: '{"weight": {{ weight }}, "date": "{{ date }}"}'
+```
+
+and an automation that calls `rest_command.loseit_log_weight` with `weight` and
+`date` when a new measurement arrives.
+
 ## Client configuration
 
 With request headers:

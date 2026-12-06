@@ -108,11 +108,13 @@ def save_weight(http: HttpClient, weight: float, when: date) -> float:
 
     # The response leads with the saved value, but the surrounding slots are
     # response-shape-specific and a bare positional scan can pick up an
-    # unrelated number. Only trust the echo when it corroborates what we sent;
-    # a confidently wrong confirmation is worse than none.
+    # unrelated number: for a back-dated weigh-in it includes the account's
+    # current weight, which is often within half a pound of the one sent. Only
+    # trust an echo that matches what we sent to the hundredth; a confidently
+    # wrong confirmation is worse than none.
     tokens, _ = parse_response(response)
     for token in tokens[:3]:
-        if isinstance(token, int | float) and token > 0 and abs(float(token) - weight) <= 0.5:
+        if isinstance(token, int | float) and token > 0 and abs(float(token) - weight) < 0.01:
             return float(token)
     return weight
 

@@ -20,6 +20,9 @@ An MCP server and CLI for logging food to [Lose It!](https://www.loseit.com/).
 | `delete_entry` | Delete a diary entry |
 | `whoami` | Show the authenticated account |
 
+Scales and home-automation hubs can also log a weigh-in with a plain
+`POST /weight` (see [DEPLOYMENT.md](DEPLOYMENT.md#logging-weight-over-plain-http)).
+
 `log_custom_food` exists because `updateFoodLogEntry` carries the food's name,
 brand, and nutrient map inline — so an entry can describe a food the database
 has never heard of. Use it for restaurant meals, homemade dishes, or any

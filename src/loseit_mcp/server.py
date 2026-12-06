@@ -14,21 +14,26 @@ the MCP runtime injects it and keeps it out of the tool's input schema.
 
 from __future__ import annotations
 
+import json
 import logging
+import math
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated, Any
 
+import anyio.to_thread
 from mcp.server.mcpserver import Context, MCPServer
 from pydantic import Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from . import __version__
 from .config import Settings
-from .errors import translate
+from .errors import LoseItMcpError, translate
 from .observability import account_tag, current_request_id, install_tool_logging
 from .sealed import UrlSealer
 from .service import LoseItService
-from .tenancy import SessionResolver, resolve_or_raise
+from .tenancy import CredentialsError, SessionResolver, resolve_or_raise
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +133,23 @@ def _format_search(query: str, hits: list[dict[str, Any]]) -> str:
             f"{portion} | {food_id}"
         )
     return "\n".join(lines)
+
+
+MAX_WEIGHT_BODY_BYTES = 4 * 1024
+
+
+def _parse_weight(value: Any) -> float | None:
+    """A plausible body weight in either unit, or ``None``."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    return round(float(value), 2) if 1 <= value <= 1500 else None
 
 
 def build_server(
@@ -470,6 +492,58 @@ def build_server(
     def whoami(ctx: Context) -> dict[str, Any]:
         with acquire(ctx) as svc:
             return svc.whoami()
+
+    @mcp.custom_route("/weight", methods=["POST"])
+    async def record_weight(request: Request) -> JSONResponse:
+        """Plain HTTP for logging a weigh-in, for scales and home automation.
+
+        Same account resolution as the tools (credential headers, or a
+        ``/u/<sealed>/weight`` URL), so a hub that cannot speak MCP can post
+        ``{"weight": 180.4, "date": "2026-12-06"}``. ``date`` is optional.
+        """
+        body_bytes = await request.body()
+        if len(body_bytes) > MAX_WEIGHT_BODY_BYTES:
+            return JSONResponse({"error": "Request body too large."}, status_code=413)
+        try:
+            body = json.loads(body_bytes)
+        except (ValueError, TypeError):
+            return JSONResponse({"error": "Expected a JSON body."}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Expected a JSON object."}, status_code=400)
+
+        weight = _parse_weight(body.get("weight"))
+        if weight is None:
+            return JSONResponse(
+                {"error": "'weight' must be a number between 1 and 1500."}, status_code=400
+            )
+        when = body.get("date")
+        if when is not None and not isinstance(when, str):
+            return JSONResponse({"error": "'date' must be 'YYYY-MM-DD'."}, status_code=400)
+
+        def run() -> dict[str, Any]:
+            if resolver is None:
+                assert shared is not None
+                return shared.log_weight(weight, when)
+            service, creds = resolve_or_raise(resolver, request.headers, sealer)
+            logger.info("account=%s weight endpoint", account_tag(creds.email))
+            try:
+                return service.log_weight(weight, when)
+            finally:
+                service.close()
+
+        try:
+            result = await anyio.to_thread.run_sync(run)
+        except CredentialsError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=401)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except Exception as exc:
+            translated = translate(exc)
+            if not isinstance(translated, LoseItMcpError | ValueError):
+                logger.exception("weight endpoint failed")
+                return JSONResponse({"error": "Internal error."}, status_code=500)
+            return JSONResponse({"error": str(translated)}, status_code=502)
+        return JSONResponse(result)
 
     install_tool_logging(mcp)
     return mcp
