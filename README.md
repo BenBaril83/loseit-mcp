@@ -43,8 +43,8 @@ config file → defaults**.
 | `LOSEIT_PASSWORD` | yes\* | Lose It! account password |
 | `LOSEIT_TOKEN` | no | A `liauth` JWT, used instead of email/password |
 | `LOSEIT_HOURS_FROM_GMT` | no | UTC offset in whole hours; auto-detected |
-| `LOSEIT_STRONG_NAME` | no | GWT permutation, if Lose It ships a new build |
-| `LOSEIT_POLICY_HASH` | no | GWT policy hash, if Lose It ships a new build |
+| `LOSEIT_STRONG_NAME` | no | Pin the GWT permutation; auto-discovered if unset |
+| `LOSEIT_POLICY_HASH` | no | Pin the GWT policy hash; auto-discovered if unset |
 
 \* Not required if `LOSEIT_TOKEN` is set.
 
@@ -97,6 +97,7 @@ Two more, for hosted deployments:
 
 ```console
 loseit-mcp gen-secret                      # a secret for LOSEIT_URL_SECRET
+loseit-mcp gwt-build                       # GWT identifiers the live site serves
 loseit-mcp enroll https://<host>           # get a credential URL for a client
 ```
 
@@ -114,7 +115,13 @@ into the URL itself, which is why there is no database and no account system.
 ## Notes
 
 - Deleting writes a recoverable copy to local trash before the wire call.
-- When Lose It changes their private API, tools return an explanation of what
+- The two GWT build identifiers that change with every Lose It web deploy (the
+  permutation strong name and the serialization policy hash) are discovered at
+  runtime from the public `web.nocache.js` bootstrap, cached for six hours, and
+  re-discovered as soon as Lose It rejects a call as coming from an outdated
+  build; the call is then retried once. `loseit-mcp gwt-build` shows what the
+  live site is serving, and `server_status` reports what the server is using.
+- When Lose It changes their private API more deeply, tools return an explanation of what
   broke and what the operator needs to refresh, rather than a decoder
   traceback — see `errors.py`.
 - Hosted deployments rate-limit per client address *and* per credential, since

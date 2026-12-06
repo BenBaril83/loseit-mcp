@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,28 @@ def settings(tmp_path: Path) -> Settings:
         hours_from_gmt=-7,
         session_file=tmp_path / "session.json",
     )
+
+
+@pytest.fixture(autouse=True)
+def offline_gwt_build(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Never look up the live web build from a test.
+
+    Discovery is replaced with one that returns the built-in defaults, and the
+    process-wide cache is cleared around every test. Tests of discovery itself
+    restore what they need.
+    """
+    from loseit_mcp import gwtbuild
+
+    gwtbuild.reset_cache()
+    monkeypatch.setattr(
+        gwtbuild,
+        "discover",
+        lambda base_url=None, **_: gwtbuild.GwtBuild(
+            gwtbuild.DEFAULT_STRONG_NAME, gwtbuild.DEFAULT_POLICY_HASH
+        ),
+    )
+    yield
+    gwtbuild.reset_cache()
 
 
 @pytest.fixture

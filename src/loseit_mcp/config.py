@@ -28,10 +28,12 @@ CONFIG_DIR = Path.home() / ".config" / "loseit-mcp"
 DEFAULT_CONFIG_FILE = CONFIG_DIR / "config.json"
 DEFAULT_SESSION_FILE = CONFIG_DIR / "session.json"
 
-# Tied to the current Lose It! web build. Override if they ship a new one and
-# the RPCs start failing.
-DEFAULT_STRONG_NAME = "351AE5DC0CA36AD3BA9C7CBA7B0E07B8"
-DEFAULT_POLICY_HASH = "8F87EC8969F17AE77B6283D3A83F6D4C"
+# The Lose It! web build's GWT identifiers. These change with every deploy, so
+# by default they are discovered at runtime (see ``gwtbuild``); these values
+# are only the last resort when discovery fails and nothing better is known.
+# Last refreshed for the build deployed 2026-12-03.
+DEFAULT_STRONG_NAME = "D3C6C7050454B0059E6587FD8954F664"
+DEFAULT_POLICY_HASH = "B7ED479EB29C6F7AB872EB4EF5BA67E9"
 DEFAULT_BASE_URL = "https://d3hsih69yn4d89.cloudfront.net/web/"
 
 LOGIN_URL = "https://api.loseit.com/account/login"
@@ -59,8 +61,10 @@ class Settings:
     user_name: str | None = None
     hours_from_gmt: int | None = None
 
-    strong_name: str = DEFAULT_STRONG_NAME
-    policy_hash: str = DEFAULT_POLICY_HASH
+    # ``None`` means "discover from the live web build". Setting either pins it
+    # and turns off automatic refresh for that value.
+    strong_name: str | None = None
+    policy_hash: str | None = None
     base_url: str = DEFAULT_BASE_URL
 
     session_file: Path = DEFAULT_SESSION_FILE
@@ -103,7 +107,8 @@ class Settings:
             "user_id": self.user_id,
             "user_name": self.user_name,
             "hours_from_gmt": self.hours_from_gmt,
-            "strong_name": self.strong_name,
+            "strong_name": self.strong_name or "auto",
+            "policy_hash": self.policy_hash or "auto",
             "base_url": self.base_url,
             "session_file": str(self.session_file),
         }

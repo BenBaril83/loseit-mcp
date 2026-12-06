@@ -198,6 +198,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser(
+        "gwt-build",
+        help="Show the GWT build identifiers Lose It's web app is serving now.",
+    )
+
+    sub.add_parser(
         "gen-secret",
         help="Print a random secret suitable for LOSEIT_URL_SECRET.",
     )
@@ -618,6 +623,41 @@ def _run_enroll(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_gwt_build(args: argparse.Namespace, settings: Settings) -> int:
+    """Look up the live build identifiers; needs no credentials."""
+    from . import gwtbuild
+
+    try:
+        live = gwtbuild.discover(settings.base_url)
+    except Exception as exc:  # noqa: BLE001 - reported to the operator
+        print(f"error: could not discover the Lose It web build: {exc}", file=sys.stderr)
+        return 1
+    pinned = {
+        "LOSEIT_STRONG_NAME": settings.strong_name,
+        "LOSEIT_POLICY_HASH": settings.policy_hash,
+    }
+    if args.json:
+        _print_json({**live.as_dict(), "configured": pinned})
+        return 0
+    print(f"strong_name  {live.strong_name}")
+    print(f"policy_hash  {live.policy_hash}")
+    stale = [
+        name
+        for name, value, current in (
+            ("LOSEIT_STRONG_NAME", settings.strong_name, live.strong_name),
+            ("LOSEIT_POLICY_HASH", settings.policy_hash, live.policy_hash),
+        )
+        if value and value != current
+    ]
+    if stale:
+        print(
+            f"\nwarning: {', '.join(stale)} pin(s) a different value. Unset to let "
+            "the server track Lose It's builds automatically.",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows consoles default to a legacy code page, which mangles em-dashes
     # and any non-ASCII food name (e.g. "Häagen-Dazs").
@@ -636,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_serve(args, settings)
         if args.command == "enroll":
             return _run_enroll(args)
+        if args.command == "gwt-build":
+            return _run_gwt_build(args, settings)
         if args.command == "gen-secret":
             import secrets
 
